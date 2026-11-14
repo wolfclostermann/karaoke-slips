@@ -79,6 +79,7 @@
   <div class="header-actions">
     <button class="btn btn-secondary btn-sm" onclick="loadJSON()" title="Load settings from JSON file">📂 Load</button>
     <button class="btn btn-secondary btn-sm" onclick="saveJSON()" title="Save settings to JSON file">💾 Save JSON</button>
+    <button class="btn btn-secondary btn-sm" onclick="printTestPage()" title="Download a 2-page calibration PDF (front + back) for the current page size, to measure your printer's printable area and print offset">📏 Printer test page</button>
     <button class="btn btn-secondary btn-sm" onclick="printSlips()">🖨 Print / Save PDF</button>
   </div>
   <input type="file" id="json-file-input" accept=".json" style="display:none" onchange="onJSONFileChosen(this)">
@@ -640,6 +641,127 @@ function printSlips() {
       if (btn) btn.textContent = origLabel;
     }
   }, 50);
+}
+
+// ── Printer calibration test page ──
+// Vector PDF (front + back) with mm rulers running in from every paper edge, so the
+// first fully printed tick on each edge = that edge's unprintable margin. Also has a
+// centre crosshair for measuring print offset and a 100 mm bar for checking scaling.
+function drawTestPage(pdf, w, h, face, pageNo) {
+  const L = 20;                       // ruler depth from the paper edge (mm)
+  const cx = w / 2, cy = h / 2;
+  const fmt = v => (Math.round(v * 10) / 10).toString();
+
+  // Nested frames every 1 mm (darker every 5 mm) — show the cut-off at the corners
+  pdf.setLineWidth(0.1);
+  for (let d = 1; d <= 15; d++) {
+    pdf.setDrawColor(...(d % 5 === 0 ? [140, 140, 140] : [210, 210, 210]));
+    pdf.rect(d, d, w - 2 * d, h - 2 * d);
+  }
+
+  // Edge rulers. P(t, s): point at depth t from the edge, lateral offset s along it
+  const edges = {
+    TOP:    pos => (t, s) => [pos + s, t],
+    BOTTOM: pos => (t, s) => [pos + s, h - t],
+    LEFT:   pos => (t, s) => [t, pos + s],
+    RIGHT:  pos => (t, s) => [w - t, pos + s],
+  };
+  pdf.setDrawColor(0); pdf.setTextColor(0);
+  for (const [name, mk] of Object.entries(edges)) {
+    const along = (name === 'TOP' || name === 'BOTTOM') ? w : h;
+    const vertical = name === 'TOP' || name === 'BOTTOM';   // ticks stack vertically
+    for (const frac of [0.2, 0.5, 0.8]) {
+      const P = mk(along * frac);
+      for (let i = 0; i <= L * 2; i++) {
+        const t = i / 2;
+        const half = t % 5 === 0 ? 3 : t % 1 === 0 ? 2 : 1;
+        pdf.setLineWidth(t % 5 === 0 ? 0.25 : 0.12);
+        if (t % 5 === 0 && t > 0) pdf.setDrawColor(200, 0, 0); else pdf.setDrawColor(0);
+        const [x1, y1] = P(t, -half), [x2, y2] = P(t, half);
+        pdf.line(x1, y1, x2, y2);
+        if (t > 0 && t % 1 === 0) {
+          // Alternate label sides so labels sit 2 mm apart on each side
+          const side = t % 2 ? 1 : -1;
+          pdf.setFontSize(4.5);
+          if (vertical) {
+            const [x, y] = P(t, side * 3.6);
+            pdf.text(String(t), x, y, { align: side > 0 ? 'left' : 'right', baseline: 'middle' });
+          } else {
+            // Horizontal pitch is too tight for 2-digit labels: stagger in two rows per side
+            const [x, y] = P(t, side * (t % 4 < 2 ? 3.8 : 6.4));
+            pdf.text(String(t), x, y, { align: 'center', baseline: 'middle' });
+          }
+        }
+      }
+      // Spine + edge name
+      pdf.setLineWidth(0.12); pdf.setDrawColor(0);
+      const [sx1, sy1] = P(0, 0), [sx2, sy2] = P(L, 0);
+      pdf.line(sx1, sy1, sx2, sy2);
+      pdf.setFontSize(6);
+      const [lx, ly] = P(L + 3.5, 0);
+      pdf.text(name, lx, ly, { align: 'center', baseline: 'middle' });
+    }
+  }
+
+  // Centre crosshair (for offset measurement)
+  pdf.setDrawColor(0); pdf.setLineWidth(0.15);
+  pdf.line(cx - 10, cy, cx + 10, cy);
+  pdf.line(cx, cy - 10, cx, cy + 10);
+  pdf.circle(cx, cy, 5);
+  pdf.circle(cx, cy, 1.5);
+
+  // 100 mm scale bar
+  const by = cy + 15;
+  pdf.setLineWidth(0.25);
+  pdf.line(cx - 50, by, cx + 50, by);
+  pdf.setLineWidth(0.15);
+  for (let i = 0; i <= 10; i++) {
+    const x = cx - 50 + i * 10, tl = i % 5 === 0 ? 3 : 1.5;
+    pdf.line(x, by - tl, x, by + tl);
+  }
+  pdf.setFontSize(7);
+  pdf.text('This bar must measure exactly 100 mm', cx, by + 5.5, { align: 'center', baseline: 'middle' });
+
+  // Heading
+  pdf.setFont('helvetica', 'bold'); pdf.setFontSize(14);
+  pdf.text(`${face} - page ${pageNo} of 2`, cx, cy - 24, { align: 'center', baseline: 'middle' });
+  pdf.setFont('helvetica', 'normal'); pdf.setFontSize(7);
+  pdf.text(`Printable area test  -  ${fmt(w)} x ${fmt(h)} mm  -  crosshair centre is ${fmt(cx)} mm from LEFT, ${fmt(cy)} mm from TOP`,
+    cx, cy - 17, { align: 'center', baseline: 'middle', maxWidth: w - 2 * (L + 8) });
+
+  // Instructions
+  const steps = [
+    '1. Print at 100% / "Actual size" - turn OFF "Fit to page" / "Shrink to fit". Check the bar above is 100 mm.',
+    '2. Each ruler counts mm in from that paper edge (red = every 5 mm). On each edge, find the first tick printed in full on all three rulers: that is the unprintable margin for that edge.',
+    '3. Set the app margins to at least those values (add ~1 mm for safety).',
+    `4. Offset: Horizontal = ${fmt(cx)} - (measured mm from LEFT edge to crosshair). Vertical = ${fmt(cy)} - (measured mm from TOP edge).`,
+    face === 'FRONT'
+      ? '5. Print double-sided: page 2 is the BACK. Hold the sheet up to a light - the two crosshairs should line up.'
+      : '5. Read this side the same way (edge names are as you look at this side) and enter the results as the Back offset.',
+  ];
+  const tw = Math.min(w - 2 * (L + 10), 150);
+  let ty = by + 10;
+  pdf.setFontSize(6.5);
+  for (const st of steps) {
+    const lines = pdf.splitTextToSize(st, tw);
+    pdf.text(lines, cx - tw / 2, ty, { baseline: 'top' });
+    ty += lines.length * 2.8 + 1.2;
+  }
+}
+
+function printTestPage() {
+  try {
+    const { w, h } = getPageDims();
+    const { jsPDF } = window.jspdf;
+    const orientation = w > h ? 'landscape' : 'portrait';
+    const pdf = new jsPDF({ unit: 'mm', format: [w, h], orientation });
+    drawTestPage(pdf, w, h, 'FRONT', 1);
+    pdf.addPage([w, h], orientation);
+    drawTestPage(pdf, w, h, 'BACK', 2);
+    pdf.save(`printer_test_${w}x${h}mm.pdf`);
+  } catch (err) {
+    alert('Test page generation failed: ' + err.message);
+  }
 }
 
 // ── Back-of-slip element image cache ──
