@@ -18,6 +18,7 @@ A self-contained single-page app for generating printable karaoke request slips.
 - Back design: Blank / Logo+Text / Graph Grid / Lined
 - Front/Back flip preview
 - PDF export via jsPDF — correctly sized, no browser print dialog issues
+- Printer test page: 2-page (front/back) calibration PDF with mm rulers from every edge, a centre crosshair and a 100 mm scale bar — measures your printer's unprintable margins, print offset and scaling
 - Persistence: all settings auto-saved to `localStorage`
 - Save/Load settings as JSON
 
