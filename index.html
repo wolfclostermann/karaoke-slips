@@ -67,7 +67,7 @@
   .flip-btn.active { background: var(--accent); color: #000; border-color: var(--accent); }
   .face-tabs { display: flex; gap: 6px; }
   .face-tabs .flip-btn { flex: 1; padding: 9px; font-size: 0.85rem; }
-  .preview-scroll { flex: 1; min-height: 0; overflow-x: auto; overflow-y: scroll; padding-top: 60px; }
+  .preview-scroll { flex: 1; min-height: 0; overflow-x: auto; overflow-y: scroll; padding: 77px 24px 24px; /* top clears the floating toolbar */ }
 
   /* Canvas wrapper — shadow only, no CSS sizing interference */
   .canvas-wrap { width: fit-content; margin: 0 auto; box-shadow: 0 8px 40px rgba(0,0,0,0.45), 0 2px 8px rgba(0,0,0,0.2); }
@@ -543,7 +543,7 @@ function getMargins() {
 // ── Preview zoom ── (1 = actual size; null = follow the pane width)
 let previewZoom = null;
 function getScale() {
-  return previewZoom ?? document.getElementById('preview-scroll').clientWidth/mmToPx(getPageDims().w);
+  return previewZoom ?? (document.getElementById('preview-scroll').clientWidth - 48)/mmToPx(getPageDims().w); // 48 = side padding
 }
 // Zoom by a factor, keeping the point at (x,y) still; defaults to the pane centre
 function zoomBy(factor, x, y) {
