@@ -13,12 +13,12 @@
     --text: #e8e8f0; --text-muted: #7070a0;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: 'Syne', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
+  body { font-family: 'Syne', sans-serif; background: var(--bg); color: var(--text); height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
   header { padding: 18px 28px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 16px; background: var(--surface); flex-shrink: 0; }
   header h1 { font-size: 1.25rem; font-weight: 800; letter-spacing: -0.02em; }
   header h1 span { color: var(--accent); }
   .header-actions { margin-left: auto; display: flex; gap: 10px; }
-  .app-body { display: flex; flex: 1; overflow: hidden; height: calc(100vh - 61px); }
+  .app-body { display: flex; flex: 1; min-height: 0; overflow: hidden; }
   .sidebar { width: 320px; flex-shrink: 0; background: var(--surface); border-right: 1px solid var(--border); overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 20px; }
   .panel-title { font-size: 0.63rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-muted); margin-bottom: 8px; }
   .panel { display: flex; flex-direction: column; gap: 9px; }
@@ -60,15 +60,17 @@
 
   /* Preview */
   .preview-area { flex: 1; display: flex; flex-direction: column; background: #888; background-image: repeating-linear-gradient(45deg,transparent,transparent 10px,rgba(0,0,0,0.08) 10px,rgba(0,0,0,0.08) 20px); overflow: hidden; position: relative; }
-  .preview-toolbar { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; background: rgba(15,15,19,0.92); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; z-index: 10; backdrop-filter: blur(8px); }
+  .preview-toolbar { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; white-space: nowrap; background: rgba(15,15,19,0.92); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; z-index: 10; backdrop-filter: blur(8px); }
+  .toolbar-sep { width: 1px; background: var(--border); }
+  .zoom-val { min-width: 46px; align-self: center; text-align: center; font-family: 'DM Mono', monospace; font-size: 0.78rem; }
   .flip-btn { padding: 5px 14px; border-radius: 5px; border: 1px solid var(--border); background: none; color: var(--text-muted); font-family: 'Syne', sans-serif; font-size: 0.78rem; font-weight: 700; cursor: pointer; transition: all 0.12s; }
   .flip-btn.active { background: var(--accent); color: #000; border-color: var(--accent); }
   .face-tabs { display: flex; gap: 6px; }
   .face-tabs .flip-btn { flex: 1; padding: 9px; font-size: 0.85rem; }
-  .preview-scroll { flex: 1; overflow: auto; display: flex; align-items: center; justify-content: center; padding: 60px 20px 20px; }
+  .preview-scroll { flex: 1; min-height: 0; overflow-x: auto; overflow-y: scroll; padding: 77px 24px 24px; /* top clears the floating toolbar */ }
 
   /* Canvas wrapper — shadow only, no CSS sizing interference */
-  .canvas-wrap { display: inline-block; box-shadow: 0 8px 40px rgba(0,0,0,0.45), 0 2px 8px rgba(0,0,0,0.2); }
+  .canvas-wrap { width: fit-content; margin: 0 auto; box-shadow: 0 8px 40px rgba(0,0,0,0.45), 0 2px 8px rgba(0,0,0,0.2); }
   canvas { display: block; }
 
 </style>
@@ -284,6 +286,11 @@
     <div class="preview-toolbar">
       <button class="flip-btn active" id="btn-front" onclick="showFace('front')">▣ Front</button>
       <button class="flip-btn" id="btn-back" onclick="showFace('back')">↺ Back</button>
+      <span class="toolbar-sep"></span>
+      <button class="flip-btn" onclick="zoomBy(1/1.25)" title="Zoom out (Ctrl + scroll)" aria-label="Zoom out">−</button>
+      <span class="zoom-val" id="zoom-val"></span>
+      <button class="flip-btn" onclick="zoomBy(1.25)" title="Zoom in (Ctrl + scroll)" aria-label="Zoom in">+</button>
+      <button class="flip-btn active" id="btn-fit" onclick="fitWidth()" title="Fit the page to the pane width">Fit width</button>
     </div>
     <div class="preview-scroll" id="preview-scroll">
       <div class="canvas-wrap">
@@ -533,12 +540,25 @@ function getMargins() {
   const v = id => Math.max(0, parseFloat(document.getElementById(id).value)||0);
   return {top:v('margin-top'),bottom:v('margin-bottom'),left:v('margin-left'),right:v('margin-right')};
 }
+// ── Preview zoom ── (1 = actual size; null = follow the pane width)
+let previewZoom = null;
 function getScale() {
-  const s = document.getElementById('preview-scroll');
-  const {w,h} = getPageDims();
-  // Use device pixel ratio for crisp canvas
-  return Math.min((s.clientWidth-40)/mmToPx(w), (s.clientHeight-80)/mmToPx(h), 1);
+  return previewZoom ?? (document.getElementById('preview-scroll').clientWidth - 48)/mmToPx(getPageDims().w); // 48 = side padding
 }
+// Zoom by a factor, keeping the point at (x,y) still; defaults to the pane centre
+function zoomBy(factor, x, y) {
+  const s = document.getElementById('preview-scroll'), cv = document.getElementById('cv');
+  const pane = s.getBoundingClientRect();
+  x ??= pane.left + s.clientWidth/2; y ??= pane.top + s.clientHeight/2;
+  const a = cv.getBoundingClientRect(), cur = getScale();
+  const fx = (x-a.left)/a.width, fy = (y-a.top)/a.height;
+  previewZoom = Math.min(Math.max(cur*factor, Math.min(0.25,cur)), Math.max(4,cur));
+  render();
+  const b = cv.getBoundingClientRect();
+  s.scrollLeft += b.left + fx*b.width - x;
+  s.scrollTop  += b.top + fy*b.height - y;
+}
+function fitWidth() { previewZoom = null; render(); }
 function bestGrid(n) {
   const {w,h} = getPageDims(); const m = getMargins();
   const uw = w-m.left-m.right, uh = h-m.top-m.bottom;
@@ -978,9 +998,12 @@ function render() {
   const {w,h}  = getPageDims();
   const m      = getMargins();
   const scale  = getScale();
-  const dpr    = window.devicePixelRatio || 1;
+  document.getElementById('zoom-val').textContent = Math.round(scale*100)+'%';
+  document.getElementById('btn-fit').classList.toggle('active', previewZoom===null);
 
   const PW=mmToPx(w)*scale, PH=mmToPx(h)*scale;
+  // Crisp on high-DPI screens, but cap the canvas at 40 MP when zoomed right in
+  const dpr=Math.min(window.devicePixelRatio||1, Math.sqrt(40e6/(PW*PH)));
   const mT=mmToPx(m.top)*scale,  mB=mmToPx(m.bottom)*scale;
   const mL=mmToPx(m.left)*scale, mR=mmToPx(m.right)*scale;
   const UW=PW-mL-mR, UH=PH-mT-mB;
@@ -1232,6 +1255,18 @@ function init() {
 document.fonts.ready.then(() => { fontsReady = true; render(); });
 const ro = new ResizeObserver(() => render());
 ro.observe(document.getElementById('preview-scroll'));
+
+// Ctrl+wheel (also how browsers report a touchpad pinch) zooms the slips, not the whole page
+let wheelZoom = null;
+document.querySelector('.preview-area').addEventListener('wheel', e => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  const dy = e.deltaMode ? Math.sign(e.deltaY)*100 : e.deltaY;
+  const factor = Math.exp(-dy * (Math.abs(dy) < 50 ? 0.01 : 0.002));
+  if (wheelZoom) { wheelZoom.factor *= factor; wheelZoom.x = e.clientX; wheelZoom.y = e.clientY; return; }
+  wheelZoom = { factor, x: e.clientX, y: e.clientY };
+  requestAnimationFrame(() => { const z = wheelZoom; wheelZoom = null; zoomBy(z.factor, z.x, z.y); });
+}, { passive: false });
 init();
 </script>
 </body>
